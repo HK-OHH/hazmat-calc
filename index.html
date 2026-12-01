@@ -955,7 +955,7 @@ async function koshaGet(cas){
     koshaShards[sh]=(async()=>{ for(const base of ['data/kosha/', KOSHA_REMOTE].filter(Boolean)){
       try{ const r=await fetch(base+sh+'.json',{cache:'no-cache'}); if(r.ok) return await r.json(); }catch(e){} } return null; })();
   }
-  const d=await koshaShards[sh]; if(!d) return {fail:true};
+  const d=await koshaShards[sh]; if(!d){ delete koshaShards[sh]; return {fail:true}; } // 실패는 저장하지 않고 다음에 재시도
   return d[cas]? {hit:d[cas]} : {none:true};
 }
 async function showKosha(it, c){
