@@ -67,6 +67,13 @@ textarea{width:100%;min-height:90px;resize:vertical}
 .dbres .it .cl{font-size:12px;text-align:right;white-space:nowrap}
 .dbres .it.nh .cl{color:var(--ok)}
 .dbres .more{font-size:12px;color:var(--sub);padding:4px 2px}
+.kbox{margin-top:8px;border:1px solid #cfe0f5;background:#f5f9fe;border-radius:8px;padding:10px 12px;font-size:12.5px}
+.kbox .kh{display:flex;justify-content:space-between;gap:8px;align-items:baseline;margin-bottom:6px}
+.kbox .kh b{font-size:13px;color:var(--blue)}
+.kbox table{font-size:12.5px}
+.kbox td{border:none;padding:2px 6px 2px 0;vertical-align:top}
+.kbox td.k{color:var(--sub);white-space:nowrap;width:1%}
+.kbox .note{margin-top:6px;color:var(--warn)}
 .presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .presets button{font:inherit;font-size:12.5px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:3px 10px;cursor:pointer}
 .presets button:hover{border-color:var(--accent);color:var(--accent)}
@@ -156,6 +163,7 @@ details summary{cursor:pointer;font-weight:500}
       <div class="muted">물질명·CAS 번호로 찾기 — 소방청 국가위험물정보 <span id="dbInfo">(검색 시 불러옴)</span></div>
       <input id="dbQ" placeholder="예: 경유, 톨루엔, 67-64-1" style="width:100%;margin-top:6px" autocomplete="off">
       <div id="dbRes" class="dbres"></div>
+      <div id="koshaBox" class="kbox" hidden></div>
     </div>
     <div id="manualPicker"></div>
     <div class="row" style="margin-top:8px" id="manualQty"></div>
@@ -213,6 +221,7 @@ details summary{cursor:pointer;font-weight:500}
       · 제6류: 과산화수소는 농도 36중량% 이상, 질산은 비중 1.49 이상만 해당.<br>
       · 둘 이상의 품명을 같은 장소에서 저장·취급하면 각 수량을 지정수량으로 나눈 값을 합산하여 1 이상이면 지정수량 이상으로 봅니다(위험물안전관리법 제5조).<br>
       · 지정수량 1/5 이상 ~ 지정수량 미만은 소량위험물로 시·도 조례의 저장·취급 기준이 적용됩니다.<br>
+      · 데이터 출처: 소방청 국가 위험물 정보(위험물 분류), 한국산업안전보건공단 물질안전보건자료(물성·법규 참고정보) — 공공데이터포털.<br>
       · 이 도구의 자동 판정은 참고용입니다. 최종 판정은 제품 MSDS 원문과 관할 소방서 확인을 따르십시오.
     </div>
   </details>
@@ -871,13 +880,13 @@ function initManual(){
 $('#manualAdd').onclick=()=>{
   const st=mPick.get(); const name=$('#mName').value.trim()||labelOf(st.cls,st.item,st.opt);
   const meta = manualMeta && $('#mName').value.trim() ? {name, ...manualMeta} : {name, conf:'manual', basis:'직접선택'};
-  if(addRow(st, mQty.get(), meta)){ $('#mName').value=''; mQty.el.querySelector('.qc').value=''; manualMeta=null; }
+  if(addRow(st, mQty.get(), meta)){ $('#mName').value=''; mQty.el.querySelector('.qc').value=''; mQty.el.querySelector('.qs').value=''; manualMeta=null; $('#koshaBox').hidden=true; }
 };
 function renderPresets(){
   const q=$('#presetQ').value.trim().toLowerCase();
   $('#presets').innerHTML=PRESETS.filter(p=>!q||p[0].toLowerCase().includes(q)).map((p,i)=>`<button data-i="${PRESETS.indexOf(p)}" title="${esc(labelOf(p[1],p[2],p[3]))}">${esc(p[0])}</button>`).join('')||'<span class="muted">목록에 없음 — 위에서 유별을 직접 선택하세요</span>';
   $('#presets').querySelectorAll('button').forEach(b=>b.onclick=()=>{
-    manualMeta=null; const p=PRESETS[+b.dataset.i]; mPick.set({cls:p[1],item:p[2],opt:p[3]}); mQty.setUnit(TABLE[p[1]].unit); mQty.setSG(p[4]);
+    manualMeta=null; $('#koshaBox').hidden=true; const p=PRESETS[+b.dataset.i]; mPick.set({cls:p[1],item:p[2],opt:p[3]}); mQty.setUnit(TABLE[p[1]].unit); mQty.setSG(p[4]);
     $('#mName').value=p[0]; mQty.el.querySelector('.qc').focus(); toast(`${p[0]} → ${labelOf(p[1],p[2],p[3])}`);
   });
 }
@@ -932,9 +941,53 @@ function renderDB(){
     if(!c.cls){ toast('분류를 해석하지 못했습니다 — 유별을 직접 선택하세요'); return; }
     mPick.set({cls:c.cls,item:c.item,opt:c.opt}); mQty.setUnit(TABLE[c.cls].unit);
     $('#mName').value=it[0]; manualMeta={basis:'국가위험물DB', conf:'high', evidence:`${DB.classes[it[3]]} (CAS ${it[1]}) · 소방청 국가위험물정보 ${DB.updated}`, warnings:c.warnings};
-    mQty.el.querySelector('.qc').focus(); toast(`${it[0]} → ${labelOf(c.cls,c.item,c.opt)}`);
+    mQty.el.querySelector('.qs').value=''; mQty.el.querySelector('.qc').focus(); toast(`${it[0]} → ${labelOf(c.cls,c.item,c.opt)}`);
+    showKosha(it,c);
   });
 }
+// ───────── 안전보건공단 MSDS 참고정보 (위험물 분류는 소방청 기준 유지) ─────────
+const KOSHA_REMOTE = DB_REMOTE ? DB_REMOTE.replace(/materials\.json$/,'kosha/') : '';
+const koshaShards={};
+async function koshaGet(cas){
+  if(!/^\d{2,7}-\d{2}-\d$/.test(cas||'')) return {none:true};
+  const sh=cas.slice(-1);
+  if(!koshaShards[sh]){
+    koshaShards[sh]=(async()=>{ for(const base of ['data/kosha/', KOSHA_REMOTE].filter(Boolean)){
+      try{ const r=await fetch(base+sh+'.json',{cache:'no-cache'}); if(r.ok) return await r.json(); }catch(e){} } return null; })();
+  }
+  const d=await koshaShards[sh]; if(!d) return {fail:true};
+  return d[cas]? {hit:d[cas]} : {none:true};
+}
+async function showKosha(it, c){
+  const box=$('#koshaBox'); box.hidden=false;
+  box.innerHTML=`<div class="kh"><b>안전보건공단 MSDS 참고정보</b><span class="muted">불러오는 중…</span></div>`;
+  const r=await koshaGet(it[1]);
+  if($('#mName').value!==it[0]) return; // 그 사이 다른 물질을 골랐으면 무시
+  const head=`<div class="kh"><b>안전보건공단 MSDS 참고정보 · ${esc(it[0])}</b><span class="muted">참고용 · 위험물 분류는 소방청 기준 적용</span></div>`;
+  if(r.fail){ box.innerHTML=head+'<div class="muted">공단 자료를 불러오지 못했습니다 (인터넷 연결 확인)</div>'; return; }
+  if(r.none){ box.innerHTML=head+'<div class="muted">공단 MSDS 자료 없음 (또는 아직 수집 중)</div>'; return; }
+  const k=r.hit; const rows=[['성상',k.st],['인화점',k.fp],['끓는점',k.bp],['자연발화온도',k.ait],['비중',k.sg],['용해도',k.sol],
+    ['산업안전보건법',k.osh],['화학물질관리법',k.chem],['위험물(공단 표기)',k.haz]].filter(x=>x[1]);
+  const notes=[];
+  // 수용성 자료없음 보충
+  if(c.warnings.some(w=>/수용성 여부 자료없음/.test(w)) && k.sol){
+    if(/혼화|섞|완전|무한|자유|miscible|임의/i.test(k.sol)) notes.push('공단 용해도상 물과 잘 섞임 → 수용성일 가능성. 확인되면 구분을 "수용성"으로 바꾸세요 (지정수량 2배).');
+    else notes.push('공단 용해도 참고: '+k.sol+' — 수용성 여부는 제품 MSDS로 확인');
+  }
+  // 공단 위험물 표기와 소방청 분류 비교
+  if(k.haz && !/해당없음|자료없음/.test(k.haz)){
+    const kr=classify('15. 법적규제현황 위험물안전관리법 : '+k.haz,'');
+    if(kr.cls && (kr.cls!==c.cls || kr.item!==c.item || (!TABLE[c.cls].kind && kr.opt!==c.opt)))
+      notes.push(`공단 표기(${k.haz})가 소방청 분류와 다름 — 구 기준이거나 자료 차이일 수 있어 소방청 기준으로 계산합니다.`);
+  }
+  // 비중 자동 입력
+  const sgv=parseFloat((k.sg||'').replace(',','.')); 
+  if(sgv>0.4 && sgv<3.5 && !mQty.el.querySelector('.qs').value){ mQty.setSG(sgv); notes.push(`비중 ${sgv} 자동 입력 (kg↔L 환산용)`); }
+  box.innerHTML=head+`<table>${rows.map(([a,v])=>`<tr><td class="k">${a}</td><td>${esc(v)}</td></tr>`).join('')}</table>`
+    + notes.map(n=>`<div class="note">• ${esc(n)}</div>`).join('');
+  if(manualMeta) manualMeta.evidence += ` · 공단 MSDS: 인화점 ${k.fp||'-'}, 비중 ${k.sg||'-'}`;
+}
+
 let dbT; $('#dbQ').oninput=()=>{ clearTimeout(dbT); dbT=setTimeout(renderDB,150); };
 $('#dbQ').onfocus=()=>loadDB();
 
